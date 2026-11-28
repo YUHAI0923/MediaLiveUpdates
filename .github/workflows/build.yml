@@ -31,7 +31,7 @@ jobs:
           java -version
           gradle --version
           gradle :app:assembleDebug --stacktrace
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v6
         with:
           name: MediaLiveUpdates-v1.0.0
           path: app/build/outputs/apk/debug/*.apk
