@@ -11,11 +11,26 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
+      - name: Install Android SDK packages
+        shell: bash
+        run: |
+          set -e
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          MANAGER="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$MANAGER" ]; then
+            MANAGER="$(find "$SDK/cmdline-tools" -name sdkmanager -type f | head -n 1)"
+          fi
+          test -x "$MANAGER"
+          "$MANAGER" --sdk_root="$SDK" "platforms;android-36" "build-tools;36.0.0"
       - uses: gradle/actions/setup-gradle@v5
         with:
           gradle-version: '8.11.1'
-      - run: gradle :app:assembleDebug
+      - name: Build APK
+        run: |
+          java -version
+          gradle --version
+          gradle :app:assembleDebug --stacktrace
       - uses: actions/upload-artifact@v5
         with:
           name: MediaLiveUpdates-v1.0.0
