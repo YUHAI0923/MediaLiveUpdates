@@ -9,7 +9,11 @@ public class MediaListener extends NotificationListenerService {
  public void onListenerDisconnected(){if(manager!=null)manager.removeOnActiveSessionsChangedListener(listener);for(MediaController c:controllers)c.unregisterCallback(callback);controllers.clear();current=null;instance=null;if(nm!=null)nm.cancel(1);}
  void refresh(){current=null;for(MediaController c:controllers){PlaybackState s=c.getPlaybackState();if(s!=null&&s.getState()==PlaybackState.STATE_PLAYING&&c.getMetadata()!=null){current=c;break;}}if(current==null){nm.cancel(1);return;}
  MediaMetadata m=current.getMetadata();String title=m.getString(MediaMetadata.METADATA_KEY_TITLE);if(title==null)title="正在播放";String artist=m.getString(MediaMetadata.METADATA_KEY_ARTIST);
- Notification.Builder b=new Notification.Builder(this,"media").setSmallIcon(android.R.drawable.ic_media_play).setContentTitle(title).setContentText(artist).setShortCriticalText(title.length()>7?title.substring(0,7):title).setRequestPromotedOngoing(true).setOngoing(true).setOnlyAlertOnce(true).setVisibility(Notification.VISIBILITY_PUBLIC).setStyle(new Notification.BigTextStyle().bigText(artist==null?title:artist));
+ Notification.Builder b=new Notification.Builder(this,"media").setSmallIcon(android.R.drawable.ic_media_play).setContentTitle(title).setContentText(artist).setShortCriticalText(title.length()>7?title.substring(0,7):title).setOngoing(true).setOnlyAlertOnce(true).setVisibility(Notification.VISIBILITY_PUBLIC).setStyle(new Notification.BigTextStyle().bigText(artist==null?title:artist));
+ // Request promotion using the platform notification extras key.
+ Bundle promotion = new Bundle();
+ promotion.putBoolean("android.requestPromotedOngoing", true);
+ b.addExtras(promotion);
  android.graphics.Bitmap art=m.getBitmap(MediaMetadata.METADATA_KEY_ART);if(art==null)art=m.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART);if(art!=null)b.setLargeIcon(art);
  PendingIntent launch=current.getSessionActivity();if(launch==null){Intent i=getPackageManager().getLaunchIntentForPackage(current.getPackageName());if(i!=null)launch=PendingIntent.getActivity(this,9,i,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);}if(launch!=null)b.setContentIntent(launch);
  b.addAction(action("prev","上一曲",android.R.drawable.ic_media_previous,2));b.addAction(action("pause","暂停",android.R.drawable.ic_media_pause,3));b.addAction(action("next","下一曲",android.R.drawable.ic_media_next,4));try{nm.notify(1,b.build());}catch(SecurityException e){}
