@@ -1,0 +1,29 @@
+<resources>
+    <string name="app_name" translatable="false">Media Live Updates</string>
+    <string name="module_description">在 SystemUI 状态栏显示当前播放的音乐并展开播放器。</string>
+    <string-array name="module_scope" translatable="false">
+        <item>com.android.systemui</item>
+    </string-array>
+    <style name="AppTheme" parent="@android:style/Theme.DeviceDefault.DayNight">
+        <item name="android:windowActionBar">false</item>
+        <item name="android:windowNoTitle">true</item>
+    </style>
+    <string name="settings_title">媒体胶囊</string>
+    <string name="enabled">启用媒体胶囊</string>
+    <string name="show_title">显示歌曲名称</string>
+    <string name="show_art">显示专辑封面</string>
+    <string name="hide_paused">暂停后自动隐藏</string>
+    <string name="expand">启用展开播放器</string>
+    <string name="debug_logs">调试日志</string>
+    <string name="status_title">兼容性状态</string>
+    <string name="version">模块版本 %1$s · Android %2$s（API %3$d）</string>
+    <string name="status_unknown">尚未收到 SystemUI 状态。请在 LSPosed 启用模块、勾选系统界面（com.android.systemui），然后重启设备。</string>
+    <string name="report_recent">最近一次报告（%1$s）\n%2$s</string>
+    <string name="report_old">历史报告（%1$s）\n%2$s\n当前运行状态待确认。</string>
+    <string name="report_off">SystemUI 已读取关闭开关。</string>
+    <string name="report_hooked">模块已加载，等待识别状态栏。</string>
+    <string name="report_attached">模块已接入状态栏，使用局部媒体胶囊。</string>
+    <string name="report_failed">接入失败，系统界面已回退。</string>
+    <string name="report_unsupported">当前系统界面缺少兼容的接入点。</string>
+    <string name="safety_note">关闭总开关可收起模块播放器并移除胶囊。如果系统界面反复重启，请在 LSPosed 中停用本模块后重启设备。</string>
+</resources>

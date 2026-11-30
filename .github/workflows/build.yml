@@ -1,37 +1,144 @@
 name: Build APK
+
 on:
   push:
+    branches: [main]
+    tags: [v2.0.0]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
+
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      signing: ${{ steps.sign.outputs.mode }}
+      publish: ${{ steps.source.outputs.publish }}
+      source_sha: ${{ steps.source.outputs.commit }}
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-java@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Identify release source
+        id: source
+        env:
+          PUBLISH: ${{ github.event_name == 'push' && (github.ref == 'refs/tags/v2.0.0' || (github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[publish-v2.0.0]'))) }}
+        run: |
+          echo "publish=$PUBLISH" >> "$GITHUB_OUTPUT"
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
           distribution: temurin
           java-version: '17'
-      - name: Install Android SDK packages
-        shell: bash
-        run: |
-          set -e
-          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
-          MANAGER="$SDK/cmdline-tools/latest/bin/sdkmanager"
-          if [ ! -x "$MANAGER" ]; then
-            MANAGER="$(find "$SDK/cmdline-tools" -name sdkmanager -type f | head -n 1)"
-          fi
-          test -x "$MANAGER"
-          "$MANAGER" --sdk_root="$SDK" "platforms;android-36" "build-tools;36.0.0"
-      - uses: gradle/actions/setup-gradle@v5
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5
         with:
           gradle-version: '8.11.1'
-      - name: Build APK
+      - name: Install Android SDK
         run: |
-          java -version
-          gradle --version
-          gradle :app:assembleDebug --stacktrace
-      - uses: actions/upload-artifact@v6
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" \
+            'platforms;android-36' 'build-tools;35.0.0' 'build-tools;36.0.0'
+      - name: Lint, test and assemble
+        run: gradle --console=plain --stacktrace :app:lintDebug :app:lintRelease :app:testDebugUnitTest :app:assembleRelease
+      - name: Sign and verify APK
+        id: sign
+        env:
+          KEYSTORE_BASE64: ${{ steps.source.outputs.publish == 'true' && secrets.MLU_KEYSTORE_BASE64 || '' }}
+          STORE_PASSWORD: ${{ steps.source.outputs.publish == 'true' && secrets.MLU_STORE_PASSWORD || '' }}
+          KEY_ALIAS: ${{ steps.source.outputs.publish == 'true' && secrets.MLU_KEY_ALIAS || '' }}
+          KEY_PASSWORD: ${{ steps.source.outputs.publish == 'true' && secrets.MLU_KEY_PASSWORD || '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          keystore=$(mktemp "$RUNNER_TEMP/mlu-signing.XXXXXX")
+          trap 'rm -f -- "$keystore"' EXIT
+          if [[ -n "${KEYSTORE_BASE64}${STORE_PASSWORD}${KEY_ALIAS}${KEY_PASSWORD}" ]]; then
+            : "${KEYSTORE_BASE64:?Missing MLU_KEYSTORE_BASE64}" "${STORE_PASSWORD:?Missing MLU_STORE_PASSWORD}" "${KEY_ALIAS:?Missing MLU_KEY_ALIAS}"
+            export KEY_PASSWORD="${KEY_PASSWORD:-$STORE_PASSWORD}"
+            printf %s "$KEYSTORE_BASE64" | base64 --decode > "$keystore"
+            mode=release
+          else
+            rm -f -- "$keystore"
+            export STORE_PASSWORD="$(openssl rand -hex 32)"
+            export KEY_PASSWORD="$STORE_PASSWORD"
+            KEY_ALIAS=trial
+            keytool -genkeypair -storetype PKCS12 -keystore "$keystore" -alias "$KEY_ALIAS" \
+              -keyalg RSA -keysize 3072 -validity 3650 -dname 'CN=Media Live Updates CI Trial' \
+              -storepass:env STORE_PASSWORD -keypass:env KEY_PASSWORD
+            mode=temporary
+          fi
+
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          apk=MediaLiveUpdates-v2.0.0.apk
+          mkdir -p dist
+          "$tools/apksigner" sign --ks "$keystore" --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass env:STORE_PASSWORD --key-pass env:KEY_PASSWORD --v4-signing-enabled false \
+            --out "dist/$apk" app/build/outputs/apk/release/app-release-unsigned.apk
+          cd dist
+          "$tools/zipalign" -c -P 16 4 "$apk"
+          "$tools/apksigner" verify --verbose --print-certs "$apk"
+          metadata=$("$tools/aapt" dump badging "$apk")
+          [[ "$metadata" == "package: name='io.medialiveupdates' "* && "$metadata" == *" versionName='2.0.0'"* ]]
+          sha256sum "$apk" > "$apk.sha256"
+          sha256sum --check "$apk.sha256"
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+          echo "APK signing key: $mode" >> "$GITHUB_STEP_SUMMARY"
+          cat "$apk.sha256" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: MediaLiveUpdates-v1.0.0
-          path: app/build/outputs/apk/debug/*.apk
+          name: MediaLiveUpdates-v2.0.0
+          path: |
+            dist/MediaLiveUpdates-v2.0.0.apk
+            dist/MediaLiveUpdates-v2.0.0.apk.sha256
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    needs: build
+    if: needs.build.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency: release-v2.0.0
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: MediaLiveUpdates-v2.0.0
+          path: dist
+      - name: Publish prerelease
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SIGNING_MODE: ${{ needs.build.outputs.signing }}
+          SOURCE_SHA: ${{ needs.build.outputs.source_sha }}
+        run: |
+          set -euo pipefail
+          apk=MediaLiveUpdates-v2.0.0.apk
+          tag=v2.0.0
+          sha256sum --check "$apk.sha256"
+          if [[ "$GITHUB_REF" == refs/heads/main ]] && ! gh api "repos/$GH_REPO/git/ref/tags/$tag" --silent; then
+            gh api --method POST "repos/$GH_REPO/git/refs" -f "ref=refs/tags/$tag" -f "sha=$SOURCE_SHA" --silent
+          fi
+          tag_commit=$(gh api "repos/$GH_REPO/commits/refs%2Ftags%2F$tag" --jq '.sha')
+          if [[ "$tag_commit" != "$SOURCE_SHA" ]]; then
+            echo "::error::The existing release tag points to $tag_commit; this build is $SOURCE_SHA."
+            exit 1
+          fi
+          if gh release view "$tag" --json assets,isDraft > "$RUNNER_TEMP/existing.json"; then
+            jq -e --arg apk "$apk" '.isDraft == false and ([.assets[].name] | contains([$apk, ($apk + ".sha256")]))' "$RUNNER_TEMP/existing.json"
+            exit 0
+          fi
+          notes="$RUNNER_TEMP/release-notes.txt"
+          echo '小米 14（houji）Pixel OS 17 试用版。此包已通过 CI 编译、Lint、单元测试和 APK 签名校验。设备运行情况请参阅本版本 README 的实机验证记录。' > "$notes"
+          if [[ "$SIGNING_MODE" == temporary ]]; then
+            echo '本次使用临时 CI 密钥签名。与其他构建签名不同时，需先停用旧模块并卸载，再安装此 APK。' >> "$notes"
+          else
+            echo '本次使用仓库维护者配置的发布证书签名。覆盖安装要求旧版与此包使用相同签名。' >> "$notes"
+          fi
+          gh release create "$tag" "$apk" "$apk.sha256" --target "$SOURCE_SHA" --verify-tag --prerelease \
+            --title 'Media Live Updates v2.0.0（试用版）' --notes-file "$notes"
